@@ -112,19 +112,42 @@ function parseCookie(str) {
 
 /**
  * 从 Cookie 里挑出可用的 skey。
- * QQ 不同接口可能用 p_skey 或 skey，优先 p_skey（本接口实测用它算 g_tk）。
+ *
+ * 重要实测结论：
+ *  - 游戏中心 API 用的是 Cookie 里的 p_skey（形如 p_uin=o123;p_skey=xxx;uin=123）
+ *  - m.qpic.cn 等图片服务用的是 media_p_skey，它是域隔离的，拿去调业务 API 会 403，
+ *    必须排除，否则会覆盖掉真正有效的 p_skey。
+ *  - 优先级：p_skey > skey > r_skey（排除一切 media_ 前缀的）
  */
 function pickSkey(jar) {
-  const cands = ["p_skey", "skey", "p_skey_new", "r_skey"];
+  const cands = ["p_skey", "skey", "r_skey", "p_skey_new", "v_skey"];
   for (let i = 0; i < cands.length; i++) {
     if (jar[cands[i]]) return { value: jar[cands[i]], from: cands[i] };
   }
   return null;
 }
 
-/** 从 Cookie 里取 uin */
+/** 判断某个 Cookie 键是否是“域隔离、不能用于业务API”的 skey */
+function isMediaSkey(key) {
+  const k = String(key).toLowerCase();
+  return k.indexOf("media_") === 0 || k.indexOf("img_") === 0 || k.indexOf("photo_") === 0;
+}
+
+/** 从 Cookie 里取 uin（兼容 media_p_uin 等） */
 function pickUin(jar) {
-  return jar.uin || jar.p_uin || jar.luin || "";
+  return jar.uin || jar.p_uin || jar.luin || jar.media_p_uin || "";
+}
+
+/** 把 URL 缩短，去掉查询串，日志更清爽 */
+function shortUrl(url) {
+  if (!url) return "(无URL)";
+  const s = String(url);
+  const q = s.indexOf("?");
+  const base = q > 0 ? s.slice(0, q) : s;
+  // 只保留 host + path
+  const m = base.match(/^https?:\/\/([^\/]+)(\/.*)?$/);
+  if (!m) return base.slice(0, 80);
+  return m[1] + (m[2] ? m[2] : "");
 }
 
 /** 把时间戳格式化成“几小时前” */
@@ -155,21 +178,38 @@ function captureCookie() {
     if (lk === "user-agent") ua = headers[k];
   });
 
-  // 没有 Cookie 的请求直接跳过（扩大捕获范围后会遇到很多）
-  if (!cookie) return false;
+  const url = ($request && $request.url) || "";
+
+  // 没有 Cookie 的请求：打印一行摘要，便于排查“为什么没抓到”
+  if (!cookie) {
+    console.log("[QQ] 捕获: 无Cookie | " + shortUrl(url));
+    return false;
+  }
 
   const jar = parseCookie(cookie);
   const skey = pickSkey(jar);
+  const uin = pickUin(jar);
+
   if (!skey) {
-    // 大多数 QQ 请求不带 skey，属于正常情况，静默跳过（避免刷日志）
+    // 有 Cookie 但没有可用 skey：把 Cookie 键名打出来，便于判断该页面带的是什么凭据
+    const keys = Object.keys(jar);
+    const mediaKeys = keys.filter(isMediaSkey);
+    console.log(
+      "[QQ] 捕获: 无可用skey | " + shortUrl(url) +
+      "\n      Cookie键: " + (keys.join(",") || "(空)") +
+      (mediaKeys.length
+        ? "\n      注意: " + mediaKeys.join(",") + " 是图片服务专用（域隔离），不能用于游戏中心，已忽略"
+        : "")
+    );
     return false;
   }
-  const uin = pickUin(jar);
+
   if (!uin) {
-    return false; // 静默跳过，避免扩大范围后刷日志
+    console.log("[QQ] 捕获: 有skey但无uin | " + shortUrl(url));
+    return false;
   }
 
-  // 读旧凭证，判断 skey 是否真的变了
+  // 读旧凭证，判断 skey 是否变了
   const old = loadCred();
   const oldSkey = old ? (function () {
     const j = parseCookie(old.cookie);
@@ -177,10 +217,22 @@ function captureCookie() {
     return s ? s.value : "";
   })() : "";
   const isNew = !oldSkey || oldSkey !== skey.value;
+  const isSame = !isNew && old && old.uin === uin;
 
-  // skey 没变就不重复写存储，也不打日志（扩大范围后会有大量重复请求）
-  if (!isNew && old && old.uin === uin) {
-    return true;
+  // 即使 skey 没变，也把凭证完整打印出来（便于随时查看当前凭证）
+  console.log(
+    "[QQ] 捕获到凭证" + (isNew ? "（新）" : "（未变化）") + "\n" +
+    "      URL     : " + shortUrl(url) + "\n" +
+    "      uin     : " + uin + "\n" +
+    "      skey来源: " + skey.from + "\n" +
+    "      skey    : " + skey.value + "\n" +
+    "      g_tk    : " + calcGtk(skey.value) + "\n" +
+    "      Cookie  : " + cookie + "\n" +
+    "      UA      : " + (ua || "(无)")
+  );
+
+  if (isSame) {
+    return true; // 已经是最新的，不重复写存储
   }
 
   const keep = {
@@ -193,13 +245,7 @@ function captureCookie() {
   $persistentStore.write(JSON.stringify(keep), STORE_KEY);
   const check = $persistentStore.read(STORE_KEY);
 
-  console.log(
-    "[QQ] " + (oldSkey ? "凭证已续期（skey 已更新）" : "凭证已保存") +
-    " | uin=" + uin +
-    " | 来源=" + skey.from +
-    " | g_tk=" + calcGtk(skey.value) +
-    " | 写入" + (check ? "成功" : "失败")
-  );
+  console.log("[QQ] 凭证写入" + (check ? "成功" : "失败"));
   return !!check;
 }
 
