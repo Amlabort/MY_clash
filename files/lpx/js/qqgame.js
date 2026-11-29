@@ -110,6 +110,36 @@ function parseCookie(str) {
   return out;
 }
 
+/**
+ * 从 Cookie 里挑出可用的 skey。
+ * QQ 不同接口可能用 p_skey 或 skey，优先 p_skey（本接口实测用它算 g_tk）。
+ */
+function pickSkey(jar) {
+  const cands = ["p_skey", "skey", "p_skey_new", "r_skey"];
+  for (let i = 0; i < cands.length; i++) {
+    if (jar[cands[i]]) return { value: jar[cands[i]], from: cands[i] };
+  }
+  return null;
+}
+
+/** 从 Cookie 里取 uin */
+function pickUin(jar) {
+  return jar.uin || jar.p_uin || jar.luin || "";
+}
+
+/** 把时间戳格式化成“几小时前” */
+function ageText(ts) {
+  if (!ts) return "未知";
+  const ms = Date.now() - ts;
+  if (ms < 0) return "刚刚";
+  const min = Math.floor(ms / 60000);
+  if (min < 60) return min + " 分钟前";
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return hr + " 小时前（" + min + "分钟）";
+  const day = Math.floor(hr / 24);
+  return day + " 天前（" + hr + "小时）";
+}
+
 /* ---------------- 1. 抓取 Cookie ---------------- */
 function captureCookie() {
   const headers = $request.headers || {};
@@ -125,22 +155,51 @@ function captureCookie() {
     if (lk === "user-agent") ua = headers[k];
   });
 
+  // 没有 Cookie 的请求直接跳过（扩大捕获范围后会遇到很多）
+  if (!cookie) return false;
+
   const jar = parseCookie(cookie);
-  // 必须有 p_skey 才能算 g_tk
-  if (!jar.p_skey) {
-    console.log("[QQ] 未发现 p_skey，跳过保存。Cookie 键: " + Object.keys(jar).join(","));
+  const skey = pickSkey(jar);
+  if (!skey) {
+    // 大多数 QQ 请求不带 skey，属于正常情况，静默跳过（避免刷日志）
     return false;
   }
-  if (!jar.p_uin && !jar.uin) {
-    console.log("[QQ] 未发现 p_uin/uin，跳过保存");
-    return false;
+  const uin = pickUin(jar);
+  if (!uin) {
+    return false; // 静默跳过，避免扩大范围后刷日志
   }
 
-  const keep = { cookie: cookie, ua: ua };
+  // 读旧凭证，判断 skey 是否真的变了
+  const old = loadCred();
+  const oldSkey = old ? (function () {
+    const j = parseCookie(old.cookie);
+    const s = pickSkey(j);
+    return s ? s.value : "";
+  })() : "";
+  const isNew = !oldSkey || oldSkey !== skey.value;
+
+  // skey 没变就不重复写存储，也不打日志（扩大范围后会有大量重复请求）
+  if (!isNew && old && old.uin === uin) {
+    return true;
+  }
+
+  const keep = {
+    cookie: cookie,
+    ua: ua,
+    savedAt: Date.now(),
+    skeyFrom: skey.from,
+    uin: uin,
+  };
   $persistentStore.write(JSON.stringify(keep), STORE_KEY);
   const check = $persistentStore.read(STORE_KEY);
-  console.log("[QQ] Cookie 已保存，读回校验: " + (check ? "成功" : "失败") +
-    " | uin=" + (jar.uin || jar.p_uin) + " | g_tk=" + calcGtk(jar.p_skey));
+
+  console.log(
+    "[QQ] " + (oldSkey ? "凭证已续期（skey 已更新）" : "凭证已保存") +
+    " | uin=" + uin +
+    " | 来源=" + skey.from +
+    " | g_tk=" + calcGtk(skey.value) +
+    " | 写入" + (check ? "成功" : "失败")
+  );
   return !!check;
 }
 
@@ -319,25 +378,55 @@ function doExchange(cred, gtk) {
   });
 }
 
+/**
+ * 判断返回是否意味着“登录态失效”。
+ * QQ 过期时常见表现：code 非 0，或提示未登录/请重新登录。
+ */
+function isCredExpired(res) {
+  if (!res) return false;
+  // HTTP 层
+  if (res.status === 401 || res.status === 403) return true;
+  // 非 JSON（常见于跳登录页）
+  if (!res.json) {
+    const raw = res.raw || "";
+    if (/login|登录|未登录/i.test(raw)) return true;
+    return false;
+  }
+  const json = res.json;
+  if (json.code !== 0 && json.code !== undefined) {
+    const msg = String(json.message || json.msg || "");
+    if (/登录|login|token|凭证|skey|失效|expire/i.test(msg)) return true;
+    // 部分情况用错误码表达
+    if (json.code === -10012 || json.code === 100006 || json.code === 100007) return true;
+  }
+  return false;
+}
+
 async function runCron() {
   const cred = loadCred();
   console.log("[QQ] 启动: appid=" + C.appid + " | 凭证=" + (cred ? "有" : "无") +
     " | 参数类型=" + C._argType + " 键=[" + C._argKeys + "]");
   if (!cred) {
-    console.log("[QQ] 未找到 Cookie，请先打开一次 QQ 游戏中心的礼包页面");
+    console.log("[QQ] 未找到 Cookie，请先打开一次 QQ 游戏中心的礼包页面（或 QQ 里任意使用一次游戏中心）");
     $done();
     return;
   }
 
   const jar = parseCookie(cred.cookie);
-  const skey = jar.p_skey;
+  const skey = pickSkey(jar);
   if (!skey) {
-    console.log("[QQ] 已保存的 Cookie 里没有 p_skey，请重新在 App 打开礼包页抓取");
+    console.log("[QQ] 已保存的 Cookie 里没有 skey，请在 App 内打开一次礼包页重新抓取");
     $done();
     return;
   }
-  const gtk = calcGtk(skey);
-  console.log("[QQ] 计算得到 g_tk=" + gtk + "，开始一键领取");
+
+  const gtk = calcGtk(skey.value);
+  console.log(
+    "[QQ] 凭证时间: " + ageText(cred.savedAt) +
+    " | skey来源=" + skey.from +
+    " | g_tk=" + gtk +
+    " | uin=" + pickUin(jar)
+  );
 
   const r = await doExchange(cred, gtk);
   if (r.error) {
@@ -346,6 +435,19 @@ async function runCron() {
     return;
   }
   console.log("[QQ] HTTP " + r.status);
+
+  // 登录态失效：给出明确指引
+  if (isCredExpired(r)) {
+    console.log(
+      "[QQ] 登录态已失效（凭证保存于 " + ageText(cred.savedAt) + "）。\n" +
+      "[QQ] 处理方式：打开一次 QQ 游戏中心（进入任意游戏礼包页 / 使用一次游戏中心功能），\n" +
+      "[QQ]           插件会自动捕获新 Cookie 并续期，之后定时任务即可恢复正常。\n" +
+      "[QQ] 原始响应: " + (r.raw || JSON.stringify(r.json).slice(0, 200))
+    );
+    $done();
+    return;
+  }
+
   if (!r.json) {
     console.log("[QQ] 响应非 JSON: " + r.raw);
     $done();
