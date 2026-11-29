@@ -8,7 +8,8 @@
 
 #test
 
-URL-REGEX,^https?://minigame.-normal-lf\.zijieapi\.com(:\d+)?(/|$),DIRECT
+DOMAIN-KEYWORD,-normal-lf.zijieapi.com,DIRECT
+DOMAIN-KEYWORD,-normal-hf.zijieapi.com,DIRECT
 DOMAIN-SUFFIX,snssdk.com,REJECT
 DOMAIN-SUFFIX,fqnovelvod.com,REJECT
 
