@@ -7,6 +7,8 @@
 # 番茄小说
 
 #test
+
+URL-REGEX,^https?://minigame.-normal-lf\.zijieapi\.com(:\d+)?(/|$),DIRECT
 DOMAIN-SUFFIX,snssdk.com,REJECT
 DOMAIN-SUFFIX,fqnovelvod.com,REJECT
 
