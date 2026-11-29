@@ -1,7 +1,7 @@
 #!name=英雄杀签到礼包
-#!desc=饱和式每日领取：①心悦俱乐部（英雄杀等）先查礼包列表动态取任务ID，再 batch 一键领取；②QQ游戏中心英雄杀礼包一键领取（自动计算 g_tk）。需先打开一次对应 App 的礼包页面以抓取凭证。
+#!desc=每日领取：①心悦俱乐部（英雄杀等）先查礼包列表动态取任务ID，再 batch 一键领取；②QQ游戏中心英雄杀礼包一键领取（自动计算 g_tk）。需先打开一次对应 App 的礼包页面以抓取凭证。
 #!icon=https://storage.moegirl.org.cn/moegirl/commons/e/e0/%E8%8B%B1%E9%9B%84%E6%9D%80.jpg
-#!date=261125
+#!date=261129
 
 [Script]
 # ========== 心悦俱乐部 ==========
@@ -12,12 +12,24 @@ request if ${url} ~= /^https:\/\/bgw\.xinyue\.qq\.com\/(xyapp\.GiftSrv\/(Receive
 cron "1 0 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qiandao.js") with tag="心悦每日领取", timeout=120
 
 # ========== QQ游戏中心 ==========
-# 抓取 Cookie（含 p_skey，用于计算 g_tk）：匹配到一键领取接口时保存
-request if ${url} ~= /^https:\/\/ssr\.gamecenter\.qq\.com\/kuikly-msr\/v1\/cgi-bin\/welfare-new\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="抓取QQ凭证", requires_body=false, timeout=10
+# 抓取 Cookie（含 p_skey / skey，用于计算 g_tk）
+#
+# 关于自动续期：
+#   p_skey 只能由 QQ 客户端生成，服务端不会主动补发（已实测：过期后请求各端点均无 Set-Cookie）。
+#   因此这里把捕获范围放宽到 QQ 常用 H5 域名——你平时在 QQ 里点开群、空间、会员等页面时，
+#   这些请求会带上最新 Cookie，脚本顺手保存，实现“被动续期”。
+#
+# 主目标：游戏中心全域名
+request if ${url} ~= /^https:\/\/[^\/]*gamecenter\.qq\.com\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="抓取QQ凭证", requires_body=false, timeout=10
 
-# QQ游戏中心领取
+# 扩展：QQ 常用 H5 域名（这些页面也会携带 skey，用于被动续期）
+request if ${url} ~= /^https:\/\/(user\.qzone\.qq\.com|qun\.qq\.com|vip\.qq\.com|aq\.qq\.com|id\.qq\.com|graph\.qq\.com|game\.qq\.com|qqgame\.qq\.com|xinyue\.qq\.com)\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="抓取QQ凭证(续期)", requires_body=false, timeout=10
+
+# QQ游戏中心领取（第一次：凌晨）
 cron "2 0 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="QQ游戏中心领取", timeout=120
+
+# QQ游戏中心领取（第二次：中午12点，补领凌晨未达成的礼包）
 cron "0 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="QQ游戏中心领取(中午)", timeout=120
 
 [Mitm]
-hostname = bgw.xinyue.qq.com, ssr.gamecenter.qq.com
+hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, user.qzone.qq.com, qun.qq.com, vip.qq.com, aq.qq.com, id.qq.com, graph.qq.com, game.qq.com, qqgame.qq.com, xinyue.qq.com
