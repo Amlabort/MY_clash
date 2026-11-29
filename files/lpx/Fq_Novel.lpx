@@ -11,6 +11,7 @@
 DOMAIN-KEYWORD,-normal-lf.zijieapi.com,DIRECT
 DOMAIN-KEYWORD,-normal-hl.zijieapi.com,DIRECT
 DOMAIN-SUFFIX,pitaya.bytedance.com,DIRECT
+DOMAIN-SUFFIX,gms-api.bytedance.com,DIRECT
 DOMAIN-SUFFIX,snssdk.com,REJECT
 DOMAIN-SUFFIX,fqnovelvod.com,REJECT
 
