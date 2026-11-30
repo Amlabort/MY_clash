@@ -23,5 +23,17 @@ cron "2 0 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clas
 # QQ游戏中心领取（第二次：中午12点，补领凌晨未达成的礼包）
 cron "0 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="QQ游戏中心领取(中午)", timeout=120
 
+
+# ========== 英雄杀兑换中心（红码/绿码） ==========
+# 1) 抓取 AMS 票据（msdkEncodeParam）：游戏内打开兑换中心页面时自动保存
+#    票据有效期约几小时，兑换前需要先打开一次兑换页
+request if ${url} ~= /^https:\/\/(comm\.ams\.game\.qq\.com|yxsm\.qq\.com)\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取兑换票据", requires_body=false, timeout=10
+
+# 2) 抓取万箭助手 JWT：微信里打开「万箭助手」小程序时自动保存（30天有效）
+request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
+
+# 每天中午 12:05 自动兑换（拉取万箭助手近 3 天的红/绿码并全部尝试）
+cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="兑换码自动领取", timeout=300
+
 [Mitm]
-hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com
+hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, comm.ams.game.qq.com, hkapi.iuno.site
