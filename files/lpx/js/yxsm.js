@@ -94,56 +94,139 @@ const STORE_KEY = "yxsm_ticket_v3";
 const ROLE_KEY = "yxsm_role";
 const isRequest = typeof $request !== "undefined";
 
+/* ---------------- 礼包类型常量（必须在 buildConfig 之前定义） ---------------- */
+/** Argument 声明顺序 */
+const ARG_ORDER = ["gift", "retry", "days", "maxcodes"];
+
+/** 礼包名称 → type（按界面从左到右） */
+const GIFT_BY_NAME = {
+  "慕容": "7",
+  "任桓之": "6",
+  "小师妹": "3",
+  "头像框": "4",
+  "西施": "2",
+  "褒姒": "1",
+};
+
+/** type → 礼包名称 */
+const GIFT_NAME_BY_TYPE = {
+  "7": "慕容",
+  "6": "任桓之",
+  "3": "小师妹",
+  "4": "头像框",
+  "2": "西施",
+  "1": "褒姒",
+};
+
+/** 界面显示顺序 */
+const GIFT_ORDER = ["慕容", "任桓之", "小师妹", "头像框", "西施", "褒姒"];
+
 const C = buildConfig();
 
+/**
+ * 解析插件 [Argument] 传入的参数。
+ *
+ * 兼容两种形式：
+ *  1) 官方新语法：script("xxx.js", {${gift}, ${retry}, ${days}, ${maxcodes}})
+ *     → $argument 是「按声明顺序的值数组」或用 & 拼成的字符串
+ *  2) 旧式键值对：giftType=7&recentDays=3
+ */
 function buildConfig() {
   const raw = typeof $argument !== "undefined" ? $argument : null;
-  let parsed = {};
-  if (raw && typeof raw === "object") parsed = raw;
-  else if (typeof raw === "string" && raw.length > 0) {
-    raw.split("&").forEach((p) => {
-      const i = p.indexOf("=");
-      if (i > 0) parsed[p.slice(0, i)] = p.slice(i + 1);
+
+  // 统一转成「值数组」
+  let values = [];
+  if (Array.isArray(raw)) {
+    values = raw.map((v) => (v === undefined || v === null ? "" : String(v)));
+  } else if (raw && typeof raw === "object") {
+    // 对象形式：按声明顺序取值
+    values = ARG_ORDER.map((k) => {
+      const v = raw[k];
+      return v === undefined || v === null ? "" : String(v);
     });
-  }
-  const pick = (name, aliases) => {
-    const keys = (aliases || []).concat([name]);
-    for (let i = 0; i < keys.length; i++) {
-      const v = parsed[keys[i]];
-      if (v !== undefined && v !== null && String(v).length > 0) return String(v);
+    // 也兼容对象里用 giftType 等键名
+    if (!values[0] && raw.giftType) values[0] = String(raw.giftType);
+    if (!values[2] && raw.recentDays) values[2] = String(raw.recentDays);
+    if (!values[3] && raw.maxCodes) values[3] = String(raw.maxCodes);
+  } else if (typeof raw === "string" && raw.length > 0) {
+    const s = String(raw).trim();
+    if (s.indexOf("=") !== -1) {
+      // 键值对形式
+      const kv = {};
+      s.split("&").forEach((p) => {
+        const i = p.indexOf("=");
+        if (i > 0) kv[p.slice(0, i)] = p.slice(i + 1);
+      });
+      values = [
+        kv.gift || kv.giftType || "",
+        kv.retry || "",
+        kv.days || kv.recentDays || "",
+        kv.maxcodes || kv.maxCodes || "",
+      ];
+    } else {
+      // 逗号分隔：gift,retry,days,maxcodes
+      values = s.split(",").map((x) => x.trim());
     }
-    return DEFAULTS[name];
-  };
+  }
+
+  // 从值数组里按位置取值
+  const at = (i) => (values[i] === undefined ? "" : String(values[i]).trim());
+
+  // ---- 礼包名称 → type ----
+  const giftName = at(0);                 // 如 "慕容"
+  const retryOn = String(at(1)).toLowerCase(); // 是否开启备选
+  const wantRetry = retryOn === "true" || retryOn === "1" || retryOn === "yes";
+
+  // 解析出礼包 type 列表
+  let giftTypes;
+  if (giftName && GIFT_BY_NAME[giftName]) {
+    // 选中了具体礼包
+    giftTypes = [GIFT_BY_NAME[giftName]];
+    if (wantRetry) {
+      // 追加其它礼包作为备选（保持界面顺序：慕容、任桓之、小师妹、头像框、西施、褒姒）
+      GIFT_ORDER.forEach((name) => {
+        if (name !== giftName) giftTypes.push(GIFT_BY_NAME[name]);
+      });
+    }
+  } else if (/^[0-9|]+$/.test(giftName)) {
+    // 兼容直接填 type 数字（如 "7" 或 "7|2"）
+    giftTypes = giftName.split("|").map((s) => s.trim()).filter((s) => s);
+  } else {
+    // 没选或无法识别 → 用默认（慕容）
+    giftTypes = String(DEFAULTS.giftType).split("|");
+  }
+
+  const daysNum = parseInt(at(2), 10);
+  const maxNum = parseInt(at(3), 10);
+
   return {
-    ideUrl: pick("ideUrl", ["yx-ide-url"]),
-    appid: pick("appid", ["yx-appid"]),
-    chartVerify: pick("chartVerify"),
-    tokenVerify: pick("tokenVerify"),
-    chartClaim: pick("chartClaim"),
-    tokenClaim: pick("tokenClaim"),
-    chartCode: pick("chartCode"),
-    tokenCode: pick("tokenCode"),
-    chartRed: pick("chartRed"),
-    tokenRed: pick("tokenRed"),
-    area: pick("area"),
-    plat: pick("plat"),
-    roleId: pick("roleId", ["yx-role-id"]),
-    roleName: pick("roleName", ["yx-role-name"]),
-    giftType: pick("giftType", ["yx-gift-type"]),
-    codes: pick("codes"),
-    wanjianToken: pick("wanjianToken", ["yx-wanjian-token"]),
-    wanjianRedUrl: pick("wanjianRedUrl"),
-    wanjianGreenUrl: pick("wanjianGreenUrl"),
+    ideUrl: DEFAULTS.ideUrl,
+    appid: DEFAULTS.appid,
+    chartVerify: DEFAULTS.chartVerify,
+    tokenVerify: DEFAULTS.tokenVerify,
+    chartClaim: DEFAULTS.chartClaim,
+    tokenClaim: DEFAULTS.tokenClaim,
+    chartCode: DEFAULTS.chartCode,
+    tokenCode: DEFAULTS.tokenCode,
+    chartRed: DEFAULTS.chartRed,
+    tokenRed: DEFAULTS.tokenRed,
+    area: DEFAULTS.area,
+    plat: DEFAULTS.plat,
+    roleId: DEFAULTS.roleId,
+    roleName: DEFAULTS.roleName,
+    giftTypes: giftTypes,
+    giftName: GIFT_NAME_BY_TYPE[giftTypes[0]] || giftTypes[0],
+    codes: DEFAULTS.codes,
+    wanjianToken: DEFAULTS.wanjianToken,
+    wanjianRedUrl: DEFAULTS.wanjianRedUrl,
+    wanjianGreenUrl: DEFAULTS.wanjianGreenUrl,
     fetchCodes: DEFAULTS.fetchCodes,
-    recentDays: parseInt(pick("recentDays"), 10) || DEFAULTS.recentDays,
-    maxCodes: (function () {
-      const v = parseInt(pick("maxCodes"), 10);
-      return isNaN(v) ? DEFAULTS.maxCodes : v;
-    })(),
-    interval: parseInt(pick("interval"), 10) || DEFAULTS.interval,
+    recentDays: isNaN(daysNum) ? DEFAULTS.recentDays : daysNum,
+    maxCodes: isNaN(maxNum) ? DEFAULTS.maxCodes : maxNum,
+    interval: DEFAULTS.interval,
     verbose: DEFAULTS.verbose,
-    _argType: typeof raw,
-    _argKeys: Object.keys(parsed).join(",") || "(空)",
+    _argRaw: String(raw),
+    _argValues: values.join(" | ") || "(空)",
   };
 }
 
@@ -723,20 +806,18 @@ async function exchangeGreen(code, role) {
     return { code: code, type: "green", ok: false, ret: v.ret, msg: "验证失败: " + v.msg };
   }
 
-  // 解析要尝试的礼包类型列表（支持 "7|2|1" 多选，按顺序尝试）
-  const types = String(C.giftType || "7")
-    .split("|")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  // 要尝试的礼包类型列表（已由 buildConfig 解析好）
+  const types = (C.giftTypes && C.giftTypes.length) ? C.giftTypes : ["7"];
 
   log("绿码「" + code + "」验证通过（" + role.roleName + "，" +
-    (role.zoneName || "默认区服") + "），准备领取礼包 type=" + types.join("→"));
+    (role.zoneName || "默认区服") + "），准备领取礼包 " +
+    types.map((t) => GIFT_NAME_BY_TYPE[t] || ("type" + t)).join("→"));
 
   // 步骤2：逐个 type 尝试领取，第一个成功即停
   let lastFail = null;
   for (let i = 0; i < types.length; i++) {
     const giftType = types[i];
-    const giftName = GIFT_NAMES[giftType] || ("type" + giftType);
+    const giftName = GIFT_NAME_BY_TYPE[giftType] || ("type" + giftType);
     await sleep(1500);
 
     const cParams = Object.assign({}, base, {
@@ -784,16 +865,6 @@ async function exchangeGreen(code, role) {
     msg: (lastFail ? lastFail.msg : "无可尝试的礼包类型"),
   };
 }
-
-/** 礼包类型 → 名称（用于日志） */
-const GIFT_NAMES = {
-  "7": "慕容",
-  "6": "任桓之",
-  "3": "小师妹",
-  "4": "头像框",
-  "2": "西施",
-  "1": "褒姒",
-};
 
 /**
  * 红码：成语式，走 126588 口令流程，不需要验证码、不需要选礼包。
@@ -1002,7 +1073,11 @@ async function runCron() {
     codes = codes.slice(0, C.maxCodes);
   }
 
-  console.log("[兑换] 本轮处理 " + codes.length + " 个码，绿码礼包 type=" + C.giftType);
+  console.log(
+    "[兑换] 本轮处理 " + codes.length + " 个码 | 绿码礼包: " +
+    (C.giftTypes || []).map((t) => (GIFT_NAME_BY_TYPE[t] || ("type" + t)) + "(" + t + ")").join("→") +
+    " | 取近 " + C.recentDays + " 天"
+  );
   const results = [];
   for (let i = 0; i < codes.length; i++) {
     let res;
