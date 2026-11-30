@@ -3,6 +3,25 @@
 #!icon=https://storage.moegirl.org.cn/moegirl/commons/e/e0/%E8%8B%B1%E9%9B%84%E6%9D%80.jpg
 #!date=261130
 
+[Argument]
+# ===== 绿码兑换哪个礼包 =====
+# 界面从左到右：慕容、任桓之、小师妹、头像框、西施、褒姒
+# 对应 type 值：7、6、3、4、2、1
+# 留空 = 用脚本默认（慕容）
+# 填多个用 | 分隔，按顺序尝试直到成功（一个绿码只能换一个礼包）
+# 例：7        → 只兑慕容
+#     2        → 只兑西施
+#     7|6|3    → 先慕容，不行再任桓之，再不行小师妹
+yx-gift-type = input,"7",tag=绿码礼包(7慕容/6任桓之/3小师妹/4头像框/2西施/1褒姒，可填多个用|分隔)
+
+# ===== 万箭助手取码范围 =====
+# 只处理最近几天的码，避免历史码反复请求
+yx-recent-days = input,"3",tag=只取最近几天的码
+
+# ===== 每天兑换尝试的码数量上限 =====
+# 0 = 不限制（全部试）；数字 = 每轮最多处理几个
+yx-max-codes = input,"0",tag=每轮最多兑换几个码(0=不限)
+
 [Script]
 # ========== 心悦俱乐部 ==========
 # 抓取登录凭证：匹配到心悦礼包接口时保存登录头（不读二进制请求体，避免解码报错）
@@ -40,7 +59,8 @@ request if ${url} ~= /^https:\/\/yxsm\.qq\.com\/cp\/a20220401cdk\//i then script
 request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
 
 # 每天中午 12:05 自动兑换（拉取万箭助手近 3 天的红/绿码并全部尝试）
-cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="兑换码自动领取", timeout=300
+# 参数通过 argument 传入：绿码礼包类型、取码天数、每轮上限
+cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js", "giftType={yx-gift-type}&recentDays={yx-recent-days}&maxCodes={yx-max-codes}") with tag="兑换码自动领取", timeout=300
 
 [Mitm]
 hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, comm.ams.game.qq.com, hkapi.iuno.site
