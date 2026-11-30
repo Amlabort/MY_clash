@@ -5,21 +5,13 @@
 
 [Argument]
 # ===== 绿码兑换哪个礼包 =====
-# 界面从左到右依次是：慕容、任桓之、小师妹、头像框、西施、褒姒
-# 一个绿码只能换一个礼包，这里选你要的那个
+# 游戏内选择界面从左到右依次是：慕容、任桓之、小师妹、头像框、西施、褒姒
+# 一个绿码只能换一个礼包，选你要的那个即可
 gift = select,"慕容","任桓之","小师妹","头像框","西施","褒姒",type=string,tag=绿码兑换礼包,desc=选择绿码兑换的礼包（一个绿码只能换一个）
 
-# ===== 失败后是否换下一个礼包再试 =====
-# 开启后：首选礼包失败时，会依次尝试其它礼包，直到成功或全部失败
-retry = switch,false,type=boolean,tag=首选失败后尝试其它礼包,desc=开启后一个绿码会尝试多个礼包，直到成功
-
-# ===== 万箭助手取码范围 =====
-# 只处理最近几天的码，避免历史码反复请求
-days = select,"1","2","3","5","7",type=string,tag=只取最近几天的码,desc=万箭助手列表含历史码，按发布时间过滤
-
-# ===== 每轮最多兑换几个码 =====
-# 0 = 不限制（全部试）
-maxcodes = select,"0","5","10","20","50",type=string,tag=每轮最多兑换几个码,desc=0 表示不限制，全部尝试
+# ===== 只处理最近几天的码 =====
+# 万箭助手的列表包含历史码，按发布时间过滤，避免反复请求早已领过的码
+days = select,"1","2","3","5","7",type=string,tag=只取最近几天的码,desc=按发布时间过滤，只尝试最近几天发布的码
 
 [Script]
 # ========== 心悦俱乐部 ==========
@@ -58,8 +50,8 @@ request if ${url} ~= /^https:\/\/yxsm\.qq\.com\/cp\/a20220401cdk\//i then script
 request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
 
 # 每天中午 12:05 自动兑换（拉取万箭助手近 N 天的红/绿码并全部尝试）
-# 参数按官方语法传入：{${gift}, ${retry}, ${days}, ${maxcodes}}
-cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js", {${gift}, ${retry}, ${days}, ${maxcodes}}) with tag="兑换码自动领取", timeout=300
+# 参数按官方语法传入：{${gift}, ${days}}
+cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js", {${gift}, ${days}}) with tag="兑换码自动领取", timeout=300
 
 [Mitm]
 hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, comm.ams.game.qq.com, hkapi.iuno.site
