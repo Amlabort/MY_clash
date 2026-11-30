@@ -961,9 +961,10 @@ async function exchangeCdk(code) {
   return { code: code, type: "cdk", ok: p.ok, ret: p.ret, msg: p.msg, reward: p.data };
 }
 
-async function exchangeOne(code, role) {
+async function exchangeOne(code, role, knownType) {
   const t = loadTicket();
-  const type = detectType(code);
+  // 优先用已知类型（来自万箭助手接口的 type 字段），避免靠汉字猜测出错
+  const type = knownType || detectType(code);
   if (!t) return { code: code, type: type, ok: false, msg: "缺少票据，请先打开一次兑换页" };
   if (type === "green") return exchangeGreen(code, role);
   if (type === "cdk") return exchangeCdk(code);
@@ -1047,10 +1048,17 @@ async function runCron() {
     role = { area: "2", plat: "0", roleId: t.openid || "", roleName: "", zoneName: "" };
   }
 
-  // 1) 手动指定的码
-  let codes = (C.codes || "").split("|").map((s) => s.trim()).filter((s) => s.length > 0);
+  // 待兑换列表：[{code, type}]，type 直接取自万箭助手接口的 type 字段，不做猜测
+  let codes = (C.codes || "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((c) => ({ code: c, type: detectType(c) }));  // 手动填的才需要判断
 
-  // 2) 从万箭助手拉最新码
+  const seen = {};
+  codes.forEach((x) => { seen[x.code] = true; });
+
+  // 从万箭助手拉最新码（接口已给出 type）
   if (C.fetchCodes) {
     console.log("[兑换] 从万箭助手拉取兑换码...");
     const red = await fetchWanjianCodes("red");
@@ -1058,7 +1066,11 @@ async function runCron() {
     else {
       console.log("[兑换] 红码 " + red.items.length + " 条: " +
         red.items.slice(0, 5).map((x) => x.code).join(",") + (red.items.length > 5 ? "..." : ""));
-      red.items.forEach((it) => { if (codes.indexOf(it.code) === -1) codes.push(it.code); });
+      red.items.forEach((it) => {
+        if (seen[it.code]) return;
+        seen[it.code] = true;
+        codes.push({ code: it.code, type: it.type || "red" });
+      });
     }
 
     await sleep(800);
@@ -1068,7 +1080,11 @@ async function runCron() {
     else {
       console.log("[兑换] 绿码 " + green.items.length + " 条: " +
         green.items.slice(0, 5).map((x) => x.code).join(",") + (green.items.length > 5 ? "..." : ""));
-      green.items.forEach((it) => { if (codes.indexOf(it.code) === -1) codes.push(it.code); });
+      green.items.forEach((it) => {
+        if (seen[it.code]) return;
+        seen[it.code] = true;
+        codes.push({ code: it.code, type: it.type || "green" });
+      });
     }
   }
 
@@ -1078,26 +1094,31 @@ async function runCron() {
     return;
   }
 
-  // 3) 限制数量（maxCodes=0 时不限制，全部试）
+  // 限制数量（maxCodes=0 时不限制，全部试）
   if (C.maxCodes > 0 && codes.length > C.maxCodes) {
     console.log("[兑换] 共 " + codes.length + " 个码，本轮只处理前 " + C.maxCodes + " 个");
     codes = codes.slice(0, C.maxCodes);
   }
 
   console.log(
-    "[兑换] 本轮处理 " + codes.length + " 个码 | 绿码礼包: " +
+    "[兑换] 本轮处理 " + codes.length + " 个码（" +
+    codes.filter((x) => x.type === "red").length + " 红 / " +
+    codes.filter((x) => x.type === "green").length + " 绿）" +
+    " | 绿码礼包: " +
     (C.giftTypes || []).map((t) => (GIFT_NAME_BY_TYPE[t] || ("type" + t)) + "(" + t + ")").join("→") +
     " | 取近 " + C.recentDays + " 天"
   );
   const results = [];
   for (let i = 0; i < codes.length; i++) {
+    const item = codes[i];
     let res;
     try {
-      res = await exchangeOne(codes[i], role);
+      // 直接传入接口给的 type，exchangeOne 不再自行判断
+      res = await exchangeOne(item.code, role, item.type);
     } catch (e) {
       // 单个码异常不能中断整轮
-      console.log("[兑换] " + codes[i] + " 处理异常: " + (e && e.message ? e.message : e));
-      res = { code: codes[i], type: detectType(codes[i]), ok: false, msg: "异常: " + e };
+      console.log("[兑换] " + item.code + " 处理异常: " + (e && e.message ? e.message : e));
+      res = { code: item.code, type: item.type, ok: false, msg: "异常: " + e };
     }
     results.push(res);
 
@@ -1109,7 +1130,7 @@ async function runCron() {
     else statusText = "❌ 失败";
 
     console.log(
-      "[兑换] " + (res.type === "green" ? "绿码" : "红码") + "「" + res.code + "」 -> " + statusText +
+      "[兑换] " + typeLabel(res.type) + "「" + res.code + "」 -> " + statusText +
       (res.ret !== undefined ? "（ret=" + res.ret + "）" : "") +
       (res.msg ? " " + res.msg : "") +
       (res.reward ? " | 获得: " + res.reward : "")
@@ -1120,6 +1141,13 @@ async function runCron() {
   const okCount = results.filter((r) => r.ok).length;
   console.log("[兑换] 完成：共 " + results.length + " 个，成功 " + okCount + " 个");
   $done();
+}
+
+/** type 值 → 日志显示名 */
+function typeLabel(t) {
+  if (t === "green") return "绿码";
+  if (t === "cdk") return "CDK";
+  return "红码";
 }
 
 /** 从任意响应文本里提取可能的兑换码（绿码汉字数字 + 红码成语 + CDK） */
