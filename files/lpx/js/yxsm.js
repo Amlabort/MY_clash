@@ -313,14 +313,25 @@ function captureTicket() {
     if (k.toLowerCase() === "cookie") cookie = headers[k];
   });
 
+  const host = (function () {
+    const m = url.match(/^https?:\/\/([^\/?#]+)/);
+    return m ? m[1] : url.slice(0, 40);
+  })();
+
   // 万箭助手的请求：抓 Authorization
   if (url.indexOf("iuno.site") !== -1) {
-    captureWanjianToken(url, headers);
+    const got = captureWanjianToken(url, headers);
+    if (!got) {
+      console.log("[兑换] 捕获: " + host + " — 未发现 Bearer token");
+    }
     return true;
   }
 
   const qi = url.indexOf("?");
-  if (qi < 0) return false;
+  if (qi < 0) {
+    console.log("[兑换] 捕获: " + host + " — URL 无参数，跳过（不是兑换页入口）");
+    return false;
+  }
   const params = {};
   url.slice(qi + 1).split("&").forEach((p) => {
     const i = p.indexOf("=");
@@ -328,7 +339,15 @@ function captureTicket() {
   });
 
   const msdk = params.msdkEncodeParam || "";
-  if (!msdk) return false;
+  if (!msdk) {
+    // 兑换页里有很多普通请求，只有入口那次带 msdkEncodeParam
+    const keys = Object.keys(params);
+    console.log(
+      "[兑换] 捕获: " + host + " — 无 msdkEncodeParam，跳过" +
+      (keys.length ? "（参数: " + keys.slice(0, 6).join(",") + (keys.length > 6 ? "..." : "") + "）" : "")
+    );
+    return false;
+  }
 
   const old = loadTicket();
   const isNew = !old || old.msdkEncodeParam !== msdk;
@@ -350,9 +369,10 @@ function captureTicket() {
   $persistentStore.write(JSON.stringify(keep), STORE_KEY);
 
   console.log(
-    "[兑换] 票据" + (isNew ? "已更新" : "无变化") + " | openid=" +
-    (keep.openid ? keep.openid.slice(0, 16) + "..." : "无") +
-    " | 长度=" + msdk.length + " | Cookie=" + (cookie ? "有" : "无")
+    "[兑换] 票据" + (isNew ? "已更新" : "无变化（同一张）") + "\n" +
+    "      openid : " + (keep.openid || "(无)") + "\n" +
+    "      票据长度: " + msdk.length + " 字符\n" +
+    "      Cookie : " + (cookie ? "有" : "无")
   );
   return !!isNew;
 }
