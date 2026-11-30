@@ -349,15 +349,6 @@ function captureTicket() {
   };
   $persistentStore.write(JSON.stringify(keep), STORE_KEY);
 
-  // 顺便记录入口 URL 里带的角色线索（platid 等）
-  const roleCached = loadRole();
-  if (!roleCached && keep.platid) {
-    $persistentStore.write(
-      JSON.stringify({ plat: keep.platid, openid: keep.openid, savedAt: Date.now(), partial: true }),
-      ROLE_KEY
-    );
-  }
-
   console.log(
     "[兑换] 票据" + (isNew ? "已更新" : "无变化") + " | openid=" +
     (keep.openid ? keep.openid.slice(0, 16) + "..." : "无") +
@@ -381,11 +372,15 @@ function loadTicket() {
  * 返回 {area, plat, roleId, roleName} 或 null
  */
 async function fetchRole(t) {
-  // 优先用缓存（同账号）
+  // 优先用缓存（同账号，且必须是完整角色）
   const cached = loadRole();
-  if (cached && cached.openid && t.openid && cached.openid === t.openid) {
-    log("使用缓存角色: " + cached.roleName + "（区服 " + cached.area + "）");
+  if (isValidRole(cached) && cached.openid && t.openid && cached.openid === t.openid) {
+    log("使用缓存角色: " + cached.roleName + "（" + (cached.zoneName || "区服" + cached.area) + "）");
     return cached;
+  }
+  // 缓存不完整则丢弃，重新拉取
+  if (cached && !isValidRole(cached)) {
+    log("缓存角色数据不完整，重新获取");
   }
 
   if (!t.openid) {
@@ -429,7 +424,6 @@ async function fetchRole(t) {
       url: "https://bgw.xinyue.qq.com/amp2.RoleSrv/GetRecentRoleList",
       headers: roleHeaders,
       body: new Uint8Array(body),
-      timeout: 15,
     }, (error, response, data) => {
       if (error) { resolve({ error: String(error) }); return; }
       resolve({ bytes: toBytes(data) });
@@ -492,6 +486,11 @@ function loadRole() {
   const raw = $persistentStore.read(ROLE_KEY);
   if (!raw) return null;
   try { return JSON.parse(raw); } catch (e) { return null; }
+}
+
+/** 判断角色缓存是否完整可用（必须有 roleName，否则是半成品） */
+function isValidRole(r) {
+  return !!(r && r.roleName && String(r.roleName).length > 0 && r.roleName !== "undefined");
 }
 
 /** 极简 protobuf 解析 */
@@ -839,7 +838,8 @@ function fetchWanjianCodes(type, headersOut) {
   if (headersOut) headersOut.push(headers);
 
   return new Promise((resolve) => {
-    $httpClient.get({ url: url, headers: headers, timeout: 15 }, (error, response, data) => {
+    // 不显式传 timeout：不同 Loon 版本对单位解释不一致（秒/毫秒），用默认值最稳
+    $httpClient.get({ url: url, headers: headers }, (error, response, data) => {
       if (error) { resolve({ error: String(error) }); return; }
       const text = toText(data);
       let json = null;
@@ -1002,7 +1002,6 @@ function doGet(url) {
     $httpClient.get({
       url: url,
       headers: { "User-Agent": "Mozilla/5.0 (iPhone)", "Referer": "https://yxsm.qq.com/", "X-Qiandao-Script": "1" },
-      timeout: 15,
     }, (error, response, data) => {
       if (error) { resolve({ error: String(error) }); return; }
       resolve({ status: response && response.status, text: toText(data) });
