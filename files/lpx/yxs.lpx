@@ -31,15 +31,16 @@ cron "0 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_cla
 
 # ========== 英雄杀兑换中心（红码/绿码） ==========
 # 1) 抓取 AMS 票据（msdkEncodeParam）
-#    只匹配「兑换页入口」这一个请求：yxsm.qq.com 的活动页，且 URL 必须带 msdkEncodeParam。
-#    页面里的 JS/CSS/图片、以及 comm.ams.game.qq.com 的接口请求都不会再触发脚本。
-request if ${url} ~= /^https:\/\/yxsm\.qq\.com\/cp\/a20220401cdk\/.*[?&]msdkEncodeParam=/i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取兑换票据", requires_body=false, timeout=10
+#    只匹配兑换页入口。用「域名+活动路径」定位，避免依赖查询串里的特殊字符
+#    （Loon 的规则解析对 [?&] 这类写法可能存在兼容问题）。
+#    页面里的 JS/CSS/图片不会命中（它们路径不同），噪声已消除。
+request if ${url} ~= /^https:\/\/yxsm\.qq\.com\/cp\/a20220401cdk\/indexV2\.html/i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取兑换票据", requires_body=false, timeout=10
 
-# 2) 抓取万箭助手 JWT：只匹配它的码列表接口，其他接口不触发
-request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\/api\/v1\/redeem-code-entries\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
+# 2) 抓取万箭助手 JWT：只匹配它的码列表接口
+request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\/api\/v1\/redeem-code-entries\/page/i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
 
 # 每天中午 12:05 自动兑换（拉取万箭助手近 3 天的红/绿码并全部尝试）
 cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="兑换码自动领取", timeout=300
 
 [Mitm]
-hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, hkapi.iuno.site
+hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, comm.ams.game.qq.com, hkapi.iuno.site
