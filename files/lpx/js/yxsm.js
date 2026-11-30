@@ -57,19 +57,17 @@ const DEFAULTS = {
   roleId: "",
   roleName: "",
   // ===== 绿码礼包类型 type =====
-  // 界面从左到右共 6 个选项，对应 type 值如下：
-  //   type=7  慕容       ← 界面第 1 个（页面默认选中）
-  //   type=6  任桓之      ← 界面第 2 个
-  //   type=3  小师妹      ← 界面第 3 个
-  //   type=4  头像框      ← 界面第 4 个
-  //   type=2  西施        ← 界面第 5 个（已实测确认）
-  //   type=1  褒姒        ← 界面第 6 个
-  //
-  // 依据：页面 pop15 容器的 DOM 顺序为 lottery7,6,4,3,2,1（lottery5 已注释不显示），
+  // 界面从左到右共 6 个选项，对应的 type 值：
+  //   7 = 慕容      6 = 任桓之     3 = 小师妹
+  //   4 = 头像框    2 = 西施       1 = 褒姒
+  // 依据：页面 pop15 容器 DOM 顺序为 lottery7,6,4,3,2,1（lottery5 已注释不显示），
   //       flex 布局下 DOM 顺序即界面从左到右的顺序。
   // 已实测：type=2 → 返回 "4664209|短视频彩蛋礼包+西施碎片*3"，确认西施=2。
-  // 页面初始化时 $("#lottery7").addClass("cur")，即默认选中慕容。
-  giftType: "2",
+  //
+  // 支持配置多个（用 | 分隔），按优先级依次尝试：
+  //   一个绿码只能兑换一个礼包，脚本会用第一个成功的类型。
+  //   例如 "7|2" 表示先试慕容，失败再试西施。
+  giftType: "7",
   // 待兑换的码，用 | 分隔（手动指定；留空则只用万箭助手自动拉取）
   codes: "",
   // ===== 万箭助手（微信小程序）取码接口 =====
@@ -724,37 +722,78 @@ async function exchangeGreen(code, role) {
   if (!v.ok) {
     return { code: code, type: "green", ok: false, ret: v.ret, msg: "验证失败: " + v.msg };
   }
-  log("绿码「" + code + "」验证通过，领取礼包 type=" + C.giftType +
-    "（" + role.roleName + "，" + (role.zoneName || "默认区服") + "）");
 
-  await sleep(1500);
+  // 解析要尝试的礼包类型列表（支持 "7|2|1" 多选，按顺序尝试）
+  const types = String(C.giftType || "7")
+    .split("|")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
-  // 步骤2：领取（必须重新带 exchangeCode/area/plat）
-  const cParams = Object.assign({}, base, {
-    iChartId: C.chartClaim,
-    iSubChartId: C.chartClaim,
-    sIdeToken: C.tokenClaim,
-    code: "",
-    area: area,
-    plat: plat,
-    exchangeCode: code,
-    type: C.giftType,
-  });
-  const cr = await doPost(cParams);
-  if (cr.error) return { code: code, type: "green", ok: false, msg: "领取请求失败: " + cr.error };
-  const c = parseRet(cr.text);
+  log("绿码「" + code + "」验证通过（" + role.roleName + "，" +
+    (role.zoneName || "默认区服") + "），准备领取礼包 type=" + types.join("→"));
 
-  // data 形如 "4664209|短视频彩蛋礼包+西施碎片*3"
-  let reward = "";
-  if (c.data) {
-    const parts = String(c.data).split("|");
-    reward = parts.length > 1 ? parts[1] : parts[0];
+  // 步骤2：逐个 type 尝试领取，第一个成功即停
+  let lastFail = null;
+  for (let i = 0; i < types.length; i++) {
+    const giftType = types[i];
+    const giftName = GIFT_NAMES[giftType] || ("type" + giftType);
+    await sleep(1500);
+
+    const cParams = Object.assign({}, base, {
+      iChartId: C.chartClaim,
+      iSubChartId: C.chartClaim,
+      sIdeToken: C.tokenClaim,
+      code: "",
+      area: area,
+      plat: plat,
+      exchangeCode: code,
+      type: giftType,
+    });
+    const cr = await doPost(cParams);
+    if (cr.error) {
+      lastFail = { ret: null, msg: "领取请求失败: " + cr.error };
+      log("绿码「" + code + "」type=" + giftType + "(" + giftName + ") 请求失败: " + cr.error);
+      continue;
+    }
+    const c = parseRet(cr.text);
+
+    // data 形如 "4664209|短视频彩蛋礼包+西施碎片*3"
+    let reward = "";
+    if (c.data) {
+      const parts = String(c.data).split("|");
+      reward = parts.length > 1 ? parts[1] : parts[0];
+    }
+
+    if (c.ok) {
+      log("绿码「" + code + "」用 type=" + giftType + "(" + giftName + ") 领取成功" +
+        (reward ? "，获得: " + reward : ""));
+      return {
+        code: code, type: "green", ok: true, ret: c.ret,
+        msg: c.msg, reward: reward, giftUsed: giftType,
+      };
+    }
+
+    lastFail = { ret: c.ret, msg: c.msg };
+    log("绿码「" + code + "」type=" + giftType + "(" + giftName + ") 失败: ret=" +
+      c.ret + " " + c.msg + (i < types.length - 1 ? "，尝试下一个" : ""));
   }
+
   return {
-    code: code, type: "green", ok: c.ok, ret: c.ret,
-    msg: c.msg, reward: reward,
+    code: code, type: "green", ok: false,
+    ret: lastFail ? lastFail.ret : null,
+    msg: (lastFail ? lastFail.msg : "无可尝试的礼包类型"),
   };
 }
+
+/** 礼包类型 → 名称（用于日志） */
+const GIFT_NAMES = {
+  "7": "慕容",
+  "6": "任桓之",
+  "3": "小师妹",
+  "4": "头像框",
+  "2": "西施",
+  "1": "褒姒",
+};
 
 /**
  * 红码：成语式，走 126588 口令流程，不需要验证码、不需要选礼包。
