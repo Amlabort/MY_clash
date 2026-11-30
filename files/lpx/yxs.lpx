@@ -1,7 +1,7 @@
 #!name=英雄杀签到礼包
-#!desc=每日领取：①心悦俱乐部（英雄杀等）先查礼包列表动态取任务ID，再 batch 一键领取；②QQ游戏中心英雄杀礼包一键领取（自动计算 g_tk）。需先打开一次对应 App 的礼包页面以抓取凭证。
+#!desc=每日自动领取：①心悦俱乐部礼包（batch 一键领取）②QQ游戏中心礼包（自动算 g_tk）③英雄杀兑换中心红码/绿码（自动从万箭助手拉取近3天码并全部尝试）。首次需打开一次对应 App 页面抓取凭证。
 #!icon=https://storage.moegirl.org.cn/moegirl/commons/e/e0/%E8%8B%B1%E9%9B%84%E6%9D%80.jpg
-#!date=261129
+#!date=261130
 
 [Script]
 # ========== 心悦俱乐部 ==========
@@ -14,7 +14,13 @@ cron "1 0 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clas
 # ========== QQ游戏中心 ==========
 # 抓取 Cookie（含 p_skey，用于计算 g_tk）
 #
-
+# 实测结论（2026-11-29）：
+#   手机QQ 的「游戏中心」是通过 WebView(kuikly) 访问 ssr.gamecenter.qq.com 的，
+#   这些请求会带完整 Cookie：p_uin=o123;p_skey=xxx;uin=123
+#   → 只要你打开过游戏中心，脚本就能拿到新鲜的 p_skey 并自动续期。
+#
+#   注意：m.qpic.cn 图片服务用的是 media_p_skey，属于域隔离凭据，
+#        拿去调游戏中心 API 会 403，脚本已自动忽略。
 request if ${url} ~= /^https:\/\/[^\/]*gamecenter\.qq\.com\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="抓取QQ凭证", requires_body=false, timeout=10
 
 # QQ游戏中心领取（第一次：凌晨）
@@ -23,17 +29,17 @@ cron "2 0 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clas
 # QQ游戏中心领取（第二次：中午12点，补领凌晨未达成的礼包）
 cron "0 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/qqgame.js") with tag="QQ游戏中心领取(中午)", timeout=120
 
-
 # ========== 英雄杀兑换中心（红码/绿码） ==========
-# 1) 抓取 AMS 票据（msdkEncodeParam）：游戏内打开兑换中心页面时自动保存
-#    票据有效期约几小时，兑换前需要先打开一次兑换页
-request if ${url} ~= /^https:\/\/(comm\.ams\.game\.qq\.com|yxsm\.qq\.com)\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取兑换票据", requires_body=false, timeout=10
+# 1) 抓取 AMS 票据（msdkEncodeParam）
+#    只匹配「兑换页入口」这一个请求：yxsm.qq.com 的活动页，且 URL 必须带 msdkEncodeParam。
+#    页面里的 JS/CSS/图片、以及 comm.ams.game.qq.com 的接口请求都不会再触发脚本。
+request if ${url} ~= /^https:\/\/yxsm\.qq\.com\/cp\/a20220401cdk\/.*[?&]msdkEncodeParam=/i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取兑换票据", requires_body=false, timeout=10
 
-# 2) 抓取万箭助手 JWT：微信里打开「万箭助手」小程序时自动保存（30天有效）
-request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
+# 2) 抓取万箭助手 JWT：只匹配它的码列表接口，其他接口不触发
+request if ${url} ~= /^https:\/\/hkapi\.iuno\.site\/api\/v1\/redeem-code-entries\//i then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="抓取万箭token", requires_body=false, timeout=10
 
 # 每天中午 12:05 自动兑换（拉取万箭助手近 3 天的红/绿码并全部尝试）
 cron "5 12 * * *" then script("https://raw.githubusercontent.com/Amlabort/MY_clash/refs/heads/main/files/lpx/js/yxsm.js") with tag="兑换码自动领取", timeout=300
 
 [Mitm]
-hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, comm.ams.game.qq.com, hkapi.iuno.site
+hostname = bgw.xinyue.qq.com, *.gamecenter.qq.com, yxsm.qq.com, hkapi.iuno.site
