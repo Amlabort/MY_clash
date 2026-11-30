@@ -295,20 +295,31 @@ function toText(data) {
  * 判断码类型。
  *
  * 实测结论：
- *   绿码 = 汉字数字（叁柒壹壹捌），走两步流程（400311 验证 → 400312 选礼包领取）
+ *   绿码 = 汉字数字（叁柒壹壹捌 / 叁柒玖壹零），走两步流程（400311 验证 → 400312 选礼包领取）
  *   红码 = 汉字成语（和气生财），走 126588 口令流程，一步到位，不选礼包
  *   CDK  = 纯 16/18 位字母数字，走 126529（需图形验证码，基本不用）
  *
- * 由于绿码和红码都是汉字，用「是否全为汉字数字」来区分：
- *   全部由 壹贰叁肆伍陆柒捌玖拾 组成 → 绿码
- *   其它含汉字的 → 红码（成语）
+ * ★ 必须包含「零」——万箭助手的绿码里 "叁柒玖壹零"、"柒零捌零贰" 都含零，
+ *   漏掉会导致被误判成红码，进而走错流程报"兑换码不存在"。
+ *
+ * 另外兼容：大写数字（壹贰叁…）、简体数字（一二三…）、以及「〇」。
  */
+const GREEN_CHARS = "零〇壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十";
+
+function isGreenCode(s) {
+  if (!s) return false;
+  for (let i = 0; i < s.length; i++) {
+    if (GREEN_CHARS.indexOf(s[i]) === -1) return false;
+  }
+  return s.length >= 3;
+}
+
 function detectType(code) {
   const s = String(code).replace(/\s/g, "");
   // 纯 16/18 位字母数字 → CDK（按红码处理）
   if (/^[0-9a-zA-Z]{16}$/.test(s) || /^[0-9a-zA-Z]{18}$/.test(s)) return "cdk";
-  // 全部是中文数字 → 绿码
-  if (/^[壹贰叁肆伍陆柒捌玖拾]+$/.test(s)) return "green";
+  // 全部是中文数字（含「零」）→ 绿码
+  if (isGreenCode(s)) return "green";
   // 其余（成语等汉字）→ 红码
   return "red";
 }
@@ -1116,8 +1127,8 @@ function extractCodes(text) {
   const found = [];
   const src = String(text);
 
-  // 1) 汉字数字码（绿码），如 叁柒壹壹捌
-  const numHan = /[壹贰叁肆伍陆柒捌玖拾]{4,}/g;
+  // 1) 汉字数字码（绿码），如 叁柒壹壹捌、叁柒玖壹零（含「零」）
+  const numHan = /[零〇壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十]{3,}/g;
   const m1 = src.match(numHan);
   if (m1) m1.forEach((x) => { if (found.indexOf(x) === -1) found.push(x); });
 
@@ -1134,7 +1145,7 @@ function extractCodes(text) {
       if (skip.indexOf(x) !== -1) return;
       if (found.indexOf(x) !== -1) return;
       // 纯汉字数字的已经在第 1 步收录，跳过
-      if (/^[壹贰叁肆伍陆柒捌玖拾]+$/.test(x)) return;
+      if (isGreenCode(x)) return;
       found.push(x);
     });
   }
