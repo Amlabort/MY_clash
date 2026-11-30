@@ -241,16 +241,28 @@ const WANJIAN_KEY = "yxsm_wanjian_token";
  * 同时解析 JWT 的 exp，便于提醒用户何时过期。
  */
 function captureWanjianToken(url, headers) {
+  const where = (function () {
+    const mm = String(url).match(/^https?:\/\/([^\/?#]+)(\/[^?#]*)?/);
+    return mm ? mm[1] + (mm[2] || "") : String(url).slice(0, 50);
+  })();
+
   let auth = "";
   Object.keys(headers).forEach((k) => {
     if (k.toLowerCase() === "authorization") auth = headers[k];
   });
+  // 没有 Authorization 的请求很常见（静态资源等），静默跳过
   if (!auth) return false;
 
   const m = String(auth).match(/Bearer\s+(.+)$/i);
-  if (!m) return false;
+  if (!m) {
+    console.log("[兑换] 万箭请求 " + where + " — Authorization 非 Bearer 格式: " + String(auth).slice(0, 40));
+    return false;
+  }
   const token = m[1].trim();
-  if (token.length < 40) return false;
+  if (token.length < 40) {
+    console.log("[兑换] 万箭请求 " + where + " — token 过短(" + token.length + ")，忽略");
+    return false;
+  }
 
   const old = loadWanjianToken();
   const isNew = !old || old.token !== token;
@@ -273,14 +285,16 @@ function captureWanjianToken(url, headers) {
 
   $persistentStore.write(JSON.stringify({ token: token, exp: exp, savedAt: Date.now() }), WANJIAN_KEY);
 
-  if (isNew) {
-    let expText = "未知";
-    if (exp) {
-      const d = new Date(exp);
-      expText = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
-    }
-    console.log("[兑换] 万箭助手 token 已更新 | 有效期至 " + expText);
+  let expText = "未知";
+  if (exp) {
+    const d = new Date(exp);
+    expText = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
   }
+  console.log(
+    "[兑换] 万箭 token " + (isNew ? "已更新" : "已存在（未变化）") +
+    " | 有效期至 " + expText +
+    " | 长度 " + token.length
+  );
   return !!isNew;
 }
 
@@ -324,11 +338,11 @@ function captureTicket() {
     return m ? m[1] : url.slice(0, 40);
   })();
 
-  // 万箭助手的请求：抓 Authorization
+  // 万箭助手的请求：只抓带 Authorization 的
   if (url.indexOf("iuno.site") !== -1) {
     const got = captureWanjianToken(url, headers);
     if (!got && verbose) {
-      log("捕获: " + host + " — 未发现 Bearer token");
+      log("捕获: " + host + " — 未抓到 token");
     }
     return true;
   }
