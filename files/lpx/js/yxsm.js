@@ -88,6 +88,8 @@ const DEFAULTS = {
   maxCodes: 0,
   // 兑换间隔（毫秒），红码较快、绿码两步稍长
   interval: 2500,
+  // 调试开关：true 时会记录每个被拦截的请求（含无关请求），平时保持 false
+  verbose: false,
 };
 
 const STORE_KEY = "yxsm_ticket_v3";
@@ -141,6 +143,7 @@ function buildConfig() {
       return isNaN(v) ? DEFAULTS.maxCodes : v;
     })(),
     interval: parseInt(pick("interval"), 10) || DEFAULTS.interval,
+    verbose: DEFAULTS.verbose,
     _argType: typeof raw,
     _argKeys: Object.keys(parsed).join(",") || "(空)",
   };
@@ -313,6 +316,9 @@ function captureTicket() {
     if (k.toLowerCase() === "cookie") cookie = headers[k];
   });
 
+  // 调试开关：为 true 时会记录每个被拦截的请求（噪声很大，仅排查时用）
+  const verbose = C.verbose === true;
+
   const host = (function () {
     const m = url.match(/^https?:\/\/([^\/?#]+)/);
     return m ? m[1] : url.slice(0, 40);
@@ -321,17 +327,20 @@ function captureTicket() {
   // 万箭助手的请求：抓 Authorization
   if (url.indexOf("iuno.site") !== -1) {
     const got = captureWanjianToken(url, headers);
-    if (!got) {
-      console.log("[兑换] 捕获: " + host + " — 未发现 Bearer token");
+    if (!got && verbose) {
+      log("捕获: " + host + " — 未发现 Bearer token");
     }
     return true;
   }
 
-  const qi = url.indexOf("?");
-  if (qi < 0) {
-    console.log("[兑换] 捕获: " + host + " — URL 无参数，跳过（不是兑换页入口）");
+  // 只处理兑换页入口：必须带 msdkEncodeParam，其余请求一律静默跳过
+  if (url.indexOf("msdkEncodeParam") === -1) {
+    if (verbose) log("捕获: " + host + " — 无 msdkEncodeParam，跳过");
     return false;
   }
+
+  const qi = url.indexOf("?");
+  if (qi < 0) return false;
   const params = {};
   url.slice(qi + 1).split("&").forEach((p) => {
     const i = p.indexOf("=");
@@ -339,15 +348,7 @@ function captureTicket() {
   });
 
   const msdk = params.msdkEncodeParam || "";
-  if (!msdk) {
-    // 兑换页里有很多普通请求，只有入口那次带 msdkEncodeParam
-    const keys = Object.keys(params);
-    console.log(
-      "[兑换] 捕获: " + host + " — 无 msdkEncodeParam，跳过" +
-      (keys.length ? "（参数: " + keys.slice(0, 6).join(",") + (keys.length > 6 ? "..." : "") + "）" : "")
-    );
-    return false;
-  }
+  if (!msdk) return false;
 
   const old = loadTicket();
   const isNew = !old || old.msdkEncodeParam !== msdk;
